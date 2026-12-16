@@ -41,7 +41,7 @@ tasks.test {
     useJUnitPlatform()
 }
 
-tasks.named<JavaExec>("run") {
+tasks.withType<JavaExec>().configureEach {
     dependsOn(buildExample)
     systemProperty("example.library", exampleLibrary.absolutePath)
     jvmArgs(nativeAccess)
