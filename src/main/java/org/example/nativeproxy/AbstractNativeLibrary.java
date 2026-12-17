@@ -41,7 +41,7 @@ public class AbstractNativeLibrary<T> implements AutoCloseable {
 
         Class<?>[] params = method.getParameterTypes();
         MemoryLayout[] memoryLayouts = Arrays.stream(params)
-                .map(this::toMemoryLayout)
+                .map(type -> type == String.class ? ValueLayout.ADDRESS : toMemoryLayout(type))
                 .toArray(MemoryLayout[]::new);
         Class<?> returnType = method.getReturnType();
         FunctionDescriptor signature;
@@ -52,7 +52,23 @@ public class AbstractNativeLibrary<T> implements AutoCloseable {
         }
 
         var handle = Linker.nativeLinker().downcallHandle(address, signature);
-        return handle.invokeWithArguments(args);
+        if (!Arrays.asList(params).contains(String.class)) {
+            return handle.invokeWithArguments(args);
+        }
+
+        // Указатели на строки нужны только на время нативного вызова.
+        try (var strings = Arena.ofConfined()) {
+            for (int i = 0; i < params.length; i++) {
+                if (params[i] == String.class) {
+                    String text = (String) args[i];
+                    if (text == null || text.chars().anyMatch(c -> c == 0 || c > 127)) {
+                        throw new IllegalArgumentException("Ожидается ASCII-строка без нулевых символов");
+                    }
+                    args[i] = strings.allocateFrom(text);
+                }
+            }
+            return handle.invokeWithArguments(args);
+        }
     }
 
     private MemoryLayout toMemoryLayout(Class<?> type) {
