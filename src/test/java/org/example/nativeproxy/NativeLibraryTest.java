@@ -5,10 +5,9 @@ import org.example.annotation.NativeName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Arrays;
 import java.util.NoSuchElementException;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -25,13 +24,6 @@ class NativeLibraryTest {
 
         @NativeName("read_value")
         int read();
-    }
-
-    interface StandardLibrary {
-        int abs(int value);
-
-        @NativeName("getpid")
-        int processId();
     }
 
     interface InvalidLibrary {
@@ -74,29 +66,22 @@ class NativeLibraryTest {
     }
 
     @Test
-    void alternatesCallsBetweenTwoOpenLibraries() {
-        try (var library = new NativeLibraryImpl(example);
-             var system = new AbstractNativeLibrary<>(systemLibrary(), StandardLibrary.class)) {
-            StandardLibrary libc = system.getProxy();
-            assertEquals(42, libc.abs(-42));
-            assertEquals(16.0, library.calculate(2, 3.5, 4.0f));
-            assertEquals(ProcessHandle.current().pid(), libc.processId());
-            assertEquals(7.0, library.calculate(1, 2.0, 3.0f));
-            assertEquals(17, libc.abs(-17));
-        }
-    }
+    void alternatesCallsBetweenTwoOpenLibraries(@TempDir Path directory) throws IOException {
+        Path copy = Files.copy(example, directory.resolve(example.getFileName()));
+        try (var first = new AbstractNativeLibrary<>(example, Example.class);
+             var second = new AbstractNativeLibrary<>(copy, Example.class)) {
+            Example firstApi = first.getProxy();
+            Example secondApi = second.getProxy();
 
-    private static Path systemLibrary() {
-        if (System.getProperty("os.name").startsWith("Mac")) {
-            // На macOS libSystem может быть только в кеше dyld. Её символы
-            // доступны через зависимость libjava.dylib, у которой есть путь на диске.
-            return Path.of(System.getProperty("java.home"), "lib", "libjava.dylib");
+            firstApi.store(42);
+            secondApi.store(-17);
+            assertEquals(42, firstApi.read());
+            assertEquals(-17, secondApi.read());
+
+            firstApi.store(7);
+            assertEquals(-17, secondApi.read());
+            assertEquals(7, firstApi.read());
         }
-        return Arrays.stream(System.getProperty("java.library.path").split(File.pathSeparator))
-                .map(directory -> Path.of(directory, "libc.so.6"))
-                .filter(Files::isRegularFile)
-                .findFirst()
-                .orElseThrow(() -> new IllegalStateException("libc.so.6 не найдена в java.library.path"));
     }
 
     @Test
